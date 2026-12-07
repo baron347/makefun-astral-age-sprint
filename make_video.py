@@ -192,6 +192,40 @@ def build_sheet():
     return out
 
 
+def verify(video, sheet):
+    """Check the built artefacts against the competition's own gates.
+
+    Fails loudly (non-zero exit) instead of silently handing in a video
+    the site would refuse: vertical 1080x1920 H.264 + AAC, 30-90 s,
+    under 100 MiB; sheet exactly 1004x886 and under 1 MiB.
+    """
+    import json
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "format=duration,size:stream=codec_type,codec_name,width,height",
+         "-of", "json", video],
+        check=True, capture_output=True, text=True).stdout)
+    dur = float(probe["format"]["duration"])
+    size = int(probe["format"]["size"])
+    streams = {s["codec_type"]: s for s in probe["streams"]}
+    assert streams["video"]["codec_name"] == "h264", "video codec is not h264"
+    assert streams["video"]["width"] == WIDTH, "video is not 1080 wide"
+    assert streams["video"]["height"] == HEIGHT, "video is not 1920 tall"
+    assert "audio" in streams, "video has no audio track"
+    assert 30.0 <= dur <= 90.0, "duration %.1f s outside 30-90 s" % dur
+    assert size < 100 * 1024 * 1024, "video over 100 MiB"
+    sp = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "json", sheet],
+        check=True, capture_output=True, text=True).stdout)
+    w, h = sp["streams"][0]["width"], sp["streams"][0]["height"]
+    assert (w, h) == (1004, 886), "sheet is %dx%d, want 1004x886" % (w, h)
+    assert os.path.getsize(sheet) < 1048576, "sheet over 1 MiB"
+    print("verify: video %.1f s, %d bytes; sheet %dx%d, %d bytes — OK"
+          % (dur, size, w, h, os.path.getsize(sheet)))
+
+
 def main():
     for s in SHOTS:
         if not os.path.exists(s):
@@ -201,6 +235,7 @@ def main():
     clips = build_shot_clips(tmpdir)
     video = build_video(tmpdir, clips)
     sheet = build_sheet()
+    verify(video, sheet)
     print("video: %s" % video)
     print("sheet: %s" % sheet)
 
